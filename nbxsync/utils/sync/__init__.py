@@ -4,5 +4,6 @@ from .hostsync import HostSync
 from .hostgroupsync import HostGroupSync
 from .hostinterfacesync import HostInterfaceSync
 from .maintenancesync import MaintenanceSync
+from .slasync import SLASync, ServiceSync, SLAServiceManager
 
 from .run_zabbix_operations import run_zabbix_operation
