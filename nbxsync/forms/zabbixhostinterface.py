@@ -2,17 +2,18 @@ import logging
 from django import forms
 from django.contrib.contenttypes.models import ContentType
 from django.utils.translation import gettext_lazy as _
+from django.core.validators import MaxValueValidator, MinValueValidator
 
 from netbox.forms import NetBoxModelBulkEditForm, NetBoxModelFilterSetForm, NetBoxModelForm
 from utilities.forms.fields import DynamicModelChoiceField, TagFilterField
-from utilities.forms.rendering import FieldSet
+from utilities.forms.rendering import FieldSet, TabbedGroups
 from dcim.models import Device, VirtualDeviceContext
 from virtualization.models import VirtualMachine
 from ipam.models import IPAddress
 
 from nbxsync.choices import IPMIAuthTypeChoices, IPMIPrivilegeChoices, ZabbixHostInterfaceTypeChoices, ZabbixInterfaceTypeChoices, ZabbixInterfaceUseChoices, ZabbixTLSChoices
 from nbxsync.constants import ASSIGNMENT_TYPE_TO_FIELD, ASSIGNMENT_TYPE_TO_FIELD_NBOBJS
-from nbxsync.models import ZabbixHostInterface, ZabbixServer, ZabbixServerAssignment
+from nbxsync.models import ZabbixHostInterface, ZabbixServer, ZabbixServerAssignment, ZabbixConfigurationGroup
 from nbxsync.models.zabbixproxy import default_tls_accept
 
 __all__ = ('ZabbixHostInterfaceForm', 'ZabbixHostInterfaceFilterForm', 'ZabbixHostInterfaceBulkEditForm')
@@ -26,6 +27,8 @@ class ZabbixHostInterfaceForm(NetBoxModelForm):
     device = DynamicModelChoiceField(queryset=Device.objects.all(), required=False, selector=True, label=_('Device'))
     virtualdevicecontext = DynamicModelChoiceField(queryset=VirtualDeviceContext.objects.all(), required=False, selector=True, label=_('Virtual Device Context'))
     virtualmachine = DynamicModelChoiceField(queryset=VirtualMachine.objects.all(), required=False, selector=True, label=_('Virtual Machine'))
+    zabbixconfigurationgroup = DynamicModelChoiceField(queryset=ZabbixConfigurationGroup.objects.all(), required=False, selector=True, label=_('Zabbix Configuration Group'))
+
     port = forms.IntegerField(required=True, label=_('Port number'), help_text=_('10050 for Agent'))
 
     tls_connect = forms.TypedChoiceField(choices=ZabbixTLSChoices, required=False, coerce=int, label=_('Connections to agent'))
@@ -39,6 +42,11 @@ class ZabbixHostInterfaceForm(NetBoxModelForm):
     ipmi_privilege = forms.TypedChoiceField(choices=IPMIPrivilegeChoices, required=False, coerce=int, empty_value=None, initial=2, label=_('Privilege'))
 
     ipmi_password = forms.CharField(required=False, label=_('Password'), widget=forms.PasswordInput(render_value=True))
+    snmp_pushcommunity = forms.BooleanField(required=False, label=_('Push SNMP Community'), help_text=_('Should the SNMP Credentials be pushed from NetBox or should the existing Zabbix macro be used?'))
+    snmp_max_repetitions = forms.IntegerField(initial=10, required=False, validators=[MinValueValidator(0), MaxValueValidator(100)], label=_('SNMP Max repetitions'), help_text='Max repetition value for native SNMP bulk requests (0-100)')
+
+    snmpv3_authentication_passphrase = forms.CharField(required=False, label=_('Authentication passphrase'), widget=forms.PasswordInput(render_value=True))
+    snmpv3_privacy_passphrase = forms.CharField(required=False, label=_('Privacy passphrase '), widget=forms.PasswordInput(render_value=True))
 
     fieldsets = (
         FieldSet(
@@ -52,7 +60,17 @@ class ZabbixHostInterfaceForm(NetBoxModelForm):
             'device',
             'virtualdevicecontext',
             'virtualmachine',
+            'zabbixconfigurationgroup',
             name=_('Zabbix Host Interface'),
+        ),
+        FieldSet(
+            TabbedGroups(
+                FieldSet('device', name=_('Device')),
+                FieldSet('virtualdevicecontext', name=_('Virtual Device Context')),
+                FieldSet('virtualmachine', name=_('Virtual Machine')),
+                FieldSet('zabbixconfigurationgroup', name=_('Zabbix Configuration Group')),
+            ),
+            name=_('Assignment'),
         ),
         FieldSet(
             'tls_connect',
@@ -66,6 +84,8 @@ class ZabbixHostInterfaceForm(NetBoxModelForm):
         FieldSet(
             'snmp_version',
             'snmp_usebulk',
+            'snmp_pushcommunity',
+            'snmp_max_repetitions',
             'snmpv3_context_name',
             'snmpv3_security_name',
             'snmpv3_security_level',
@@ -97,6 +117,7 @@ class ZabbixHostInterfaceForm(NetBoxModelForm):
             'device',
             'virtualdevicecontext',
             'virtualmachine',
+            'zabbixconfigurationgroup',
             'tls_connect',
             'tls_accept',
             'tls_issuer',
@@ -106,6 +127,8 @@ class ZabbixHostInterfaceForm(NetBoxModelForm):
             'snmp_version',
             'snmp_usebulk',
             'snmp_community',
+            'snmp_max_repetitions',
+            'snmp_pushcommunity',
             'snmpv3_context_name',
             'snmpv3_security_name',
             'snmpv3_security_level',
@@ -178,6 +201,7 @@ class ZabbixHostInterfaceFilterForm(NetBoxModelFilterSetForm):
     device = DynamicModelChoiceField(queryset=Device.objects.all(), required=False, selector=True, label=_('Device'))
     virtualdevicecontext = DynamicModelChoiceField(queryset=VirtualDeviceContext.objects.all(), required=False, selector=True, label=_('Virtual Device Context'))
     virtualmachine = DynamicModelChoiceField(queryset=VirtualMachine.objects.all(), required=False, selector=True, label=_('Virtual Machine'))
+    zabbixconfigurationgroup = DynamicModelChoiceField(queryset=ZabbixConfigurationGroup.objects.all(), required=False, selector=True, label=_('Zabbix Configuration Group'))
 
     fieldsets = (
         FieldSet('q', 'filter_id'),
@@ -192,6 +216,7 @@ class ZabbixHostInterfaceFilterForm(NetBoxModelFilterSetForm):
             'device',
             'virtualdevicecontext',
             'virtualmachine',
+            'zabbixconfigurationgroup',
             name=_('Zabbix Host Interface'),
         ),
     )

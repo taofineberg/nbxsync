@@ -1,4 +1,4 @@
-# Philosofy
+# Philosophy
 
 NetBox contains significantly more contextual information than Zabbix. Beyond just the manufacturer, NetBox tracks details like operating system, location, device role, customer, and more. This makes it an ideal source for enriching Zabbix with metadata that Zabbix itself can't derive. By using NetBox as the foundation, you establish a single, authoritative source of truth for what needs to be monitored. Furthermore, it allows for uniform configuration between similar objects: Cisco devices will always be monitored in the same way. Database servers (as determined by the role) are monitored in the same way - et cetera.
 
@@ -16,4 +16,5 @@ flowchart TD
     D --> E(Role)
     E --> F(Device)
     E --> G(Virtual Machine)
+    E --> H(Virtual Device Context)
 ```

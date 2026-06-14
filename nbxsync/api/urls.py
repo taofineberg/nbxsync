@@ -21,6 +21,9 @@ from nbxsync.api.views import (
     ZabbixMaintenancePeriodViewSet,
     ZabbixMaintenanceObjectAssignmentViewSet,
     ZabbixMaintenanceTagAssignmentViewSet,
+    ZabbixConfigurationGroupViewSet,
+    ZabbixConfigurationGroupAssignmentViewSet,
+    ZabbixSyncViewSet,
 )
 
 
@@ -43,5 +46,8 @@ router.register('zabbixmaintenance', ZabbixMaintenanceViewSet)
 router.register('zabbixmaintenanceperiod', ZabbixMaintenancePeriodViewSet)
 router.register('zabbixmaintenanceobjectassignment', ZabbixMaintenanceObjectAssignmentViewSet)
 router.register('zabbixmaintenancetagassignment', ZabbixMaintenanceTagAssignmentViewSet)
+router.register('zabbixconfigurationgroup', ZabbixConfigurationGroupViewSet)
+router.register('zabbixconfigurationgroupassignment', ZabbixConfigurationGroupAssignmentViewSet)
+router.register('zabbixsync', ZabbixSyncViewSet, basename='zabbixsync')
 
 urlpatterns = router.urls

@@ -3,16 +3,19 @@ from django.db.models.signals import pre_delete
 from django.dispatch import receiver
 from django_rq import get_queue
 
-from dcim.models import Device
+from dcim.models import Device, VirtualDeviceContext
 from virtualization.models import VirtualMachine
 
 from nbxsync.choices.syncsot import SyncSOT
-from nbxsync.models import ZabbixHostgroupAssignment, ZabbixHostInterface, ZabbixTemplate, ZabbixHostInventory, ZabbixMacro, ZabbixMacroAssignment, ZabbixMaintenance, ZabbixServerAssignment, ZabbixTagAssignment, ZabbixTemplateAssignment
+from nbxsync.models import ZabbixHostgroupAssignment, ZabbixHostInterface, ZabbixHostInventory, ZabbixMacroAssignment, ZabbixServerAssignment, ZabbixTagAssignment, ZabbixTemplateAssignment
 from nbxsync.settings import get_plugin_settings
+
+__all__ = ('handle_deleted_object',)
 
 
 @receiver(pre_delete, sender=Device)
 @receiver(pre_delete, sender=VirtualMachine)
+@receiver(pre_delete, sender=VirtualDeviceContext)
 def handle_deleted_object(sender, instance, **kwargs):
     """
     Fires when an object is deleted.
@@ -45,31 +48,3 @@ def handle_deleted_object(sender, instance, **kwargs):
     # If Zabbix is the SOT, dont delete it from Zabbix, but do delete the ServerAssignment
     if host_sot == SyncSOT.ZABBIX:
         ZabbixServerAssignment.objects.filter(assigned_object_type=instance_ct, assigned_object_id=instance.id).delete()
-
-
-@receiver(pre_delete, sender=ZabbixTemplate)
-def handle_deleted_zabbixtemplate(sender, instance, **kwargs):
-    """
-    Fires when an ZabbixTemplate is deleted.
-    """
-
-    instance_ct = ContentType.objects.get_for_model(instance)
-
-    # Delete all associated objects
-    ZabbixMacro.objects.filter(assigned_object_type=instance_ct, assigned_object_id=instance.id).delete()
-
-
-@receiver(pre_delete, sender=ZabbixMaintenance)
-def handle_deleted_maintenance(sender, instance, **kwargs):
-    """
-    Fires when a Zabbix Maintenance object is deleted.
-    """
-
-    queue = get_queue('low')
-    queue.enqueue_job(
-        queue.create_job(
-            func='nbxsync.worker.deletemaintenance',
-            args=[instance],
-            timeout=9000,
-        )
-    )

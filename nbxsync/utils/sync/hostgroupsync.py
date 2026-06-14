@@ -14,19 +14,13 @@ class HostGroupSync(ZabbixSyncBase):
     def api_object(self):
         return self.api.hostgroup
 
-    def get_create_params(self) -> dict:
+    def get_create_params(self):
         name, _state = self.obj.render()
         return {
             'name': name,
         }
 
-    # TODO: Cleanup
-    # def get_update_params(self, **kwargs) -> dict:
-    #     params = self.get_create_params()
-    #     params['groupid'] = kwargs.get('object_id')
-    #     return params
-
-    def get_update_params(self, **kwargs) -> dict:
+    def get_update_params(self, **kwargs):
         params = self.get_create_params()
         object_id = kwargs.get('object_id')
         if object_id is None:
@@ -34,7 +28,7 @@ class HostGroupSync(ZabbixSyncBase):
         params['groupid'] = object_id
         return params
 
-    def result_key(self) -> str:
+    def result_key(self):
         return 'groupids'
 
     # -- Override set_id() and get_id() --
@@ -58,17 +52,32 @@ class HostGroupSync(ZabbixSyncBase):
     def set_id(self, value):
         if not self.obj.is_template():
             super().set_id(value)
-        else:
-            # print('HostGroupSync: Detected template value, skipping groupid update.')
-            # Get Hostgroup by ZabbixServer and ID
-            # If not, create it
-            hostgroup = ZabbixHostgroup.objects.filter(zabbixserver=self.obj.zabbixhostgroup.zabbixserver, groupid=value).first()
-            if hostgroup:
-                hostgroup.groupid = value
-                hostgroup.save()
-            else:
-                name, _state = self.obj.render()
-                ZabbixHostgroup(zabbixserver=self.obj.zabbixhostgroup.zabbixserver, name=name, value=name, groupid=value, description='Automatically generated from template').save()
+            return
+
+        # print('HostGroupSync: Detected template value, skipping groupid update.')
+        # Get Hostgroup by ZabbixServer and ID
+        # If not, create it
+        hostgroup = ZabbixHostgroup.objects.filter(zabbixserver=self.obj.zabbixhostgroup.zabbixserver, groupid=value).first()
+        if hostgroup:
+            hostgroup.groupid = value
+            hostgroup.save()
+            return
+
+        name, _state = self.obj.render()
+
+        zabbixserver = self.obj.zabbixhostgroup.zabbixserver
+        # Try to find an existing local representation for the rendered Zabbix group.
+        # Dynamic groups created from templates are stored with the rendered group
+        # name in both `name` and `value`, so check either field without raising.
+        hostgroup = ZabbixHostgroup.objects.filter(zabbixserver=zabbixserver, name=name).first() or ZabbixHostgroup.objects.filter(zabbixserver=zabbixserver, value=name).first()
+
+        if hostgroup:
+            hostgroup.groupid = value
+            hostgroup.save()
+            return
+
+        # Not found by name, so create it
+        ZabbixHostgroup(zabbixserver=zabbixserver, name=name, value=name, groupid=value, description='Automatically generated from template').save()
 
     def get_id(self):
         if self.obj.is_template():

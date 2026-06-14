@@ -4,6 +4,8 @@ from django_rq import get_queue
 
 from nbxsync.models import ZabbixServer
 
+__all__ = ('track_changes', 'handle_postsave_server')
+
 
 # We first catch the pre_save singal and detect the changed fields
 @receiver(pre_save, sender=ZabbixServer)

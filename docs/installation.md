@@ -36,7 +36,7 @@ PLUGINS_CONFIG = {
     "nbxsync": {
         'sot': {
             'proxygroup': 'netbox',
-            'proxy': 'zabbix',
+            'proxy': 'netbox',
             'macro': 'netbox',
             'host': 'netbox',
             'hostmacro': 'netbox',
@@ -69,11 +69,18 @@ PLUGINS_CONFIG = {
             'snmp_privpass': '{$SNMP_PRIVPASS}',
         },
         'inheritance_chain': [
+            ['device'],
             ['role'],
+            ['device', 'role'],
             ['role', 'parent'],
+            ['device', 'role', 'parent'],
+            ['device', 'device_type'],
             ['device_type'],
+            ['device', 'platform'],
             ['platform'],
+            ['device', 'device_type', 'manufacturer'],
             ['device_type', 'manufacturer'],
+            ['device', 'manufacturer'],
             ['manufacturer'],
             ['cluster'],
             ['cluster', 'type'],
@@ -98,7 +105,13 @@ PLUGINS_CONFIG = {
             },
         },
         'no_alerting_tag': 'NO_ALERTING',
+        'no_alerting_tag_value': '1',
+        'maintenance_window_duration': 3600,
+        'attach_objtag': True,
+        'objtag_type': 'nb_type',
+        'objtag_id': 'nb_id',
     }
+}
 ```
 
 #### Run migrations

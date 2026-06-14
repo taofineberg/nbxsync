@@ -10,6 +10,7 @@ from nbxsync.choices import HostInterfaceRequirementChoices, ZabbixHostInterface
 from nbxsync.choices.syncsot import SyncSOT
 from nbxsync.choices.zabbixstatus import ZabbixHostStatus
 from nbxsync.models import ZabbixHostInterface, ZabbixMaintenance, ZabbixMaintenancePeriod, ZabbixMaintenanceObjectAssignment
+from nbxsync.utils.sync.hostinterfacesync import HostInterfaceSync
 
 
 class HostSync(ZabbixSyncBase):
@@ -20,10 +21,13 @@ class HostSync(ZabbixSyncBase):
         return self.api.host
 
     def get_name_value(self):
-        return str(self.obj.assigned_object)
-        # return self.obj.assigned_object.name
+        # If the object has the "name" attribute, only return that (Device). If not (cornercase?), return the display string
+        if hasattr(self.obj.assigned_object, 'name'):
+            return self.obj.assigned_object.name
 
-    def get_create_params(self) -> dict:
+        return str(self.obj.assigned_object)
+
+    def get_create_params(self):
         status = self.obj.assigned_object.status
         object_type = self.obj.assigned_object._meta.model_name  # "device" or "virtualmachine"
         status_mapping = getattr(self.pluginsettings.statusmapping, object_type, {})
@@ -36,10 +40,11 @@ class HostSync(ZabbixSyncBase):
         self.verify_maintenancewindow()
 
         return {
-            'host': self.sanitize_string(input_str=str(self.obj.assigned_object)),
-            'name': str(self.obj.assigned_object),
+            'host': self.sanitize_string(input_str=str(self.get_name_value())),
+            'name': self.get_name_value(),
             'groups': self.get_groups(),
             'status': host_status,
+            'description': self.obj.assigned_object.description or '',
             **self.get_proxy_or_proxygroup(),
             **self.get_hostinterface_attributes(),
             **self.get_tag_attributes(),
@@ -47,7 +52,7 @@ class HostSync(ZabbixSyncBase):
             **self.get_hostinventory(),
         }
 
-    def get_update_params(self, **kwargs) -> dict:
+    def get_update_params(self, **kwargs):
         self.templates = self.get_template_attributes()
         templates_clear = self.get_templates_clear_attributes()
 
@@ -63,10 +68,10 @@ class HostSync(ZabbixSyncBase):
 
         return params
 
-    def result_key(self) -> str:
+    def result_key(self):
         return 'hostids'
 
-    def sync_from_zabbix(self, data: dict) -> None:
+    def sync_from_zabbix(self, data):
         return {}
         # TODO: Fix
         # self.obj.proxy_groupid = data['proxy_groupid']
@@ -77,7 +82,7 @@ class HostSync(ZabbixSyncBase):
         # self.obj.save()
         # self.obj.update_sync_info(success=True, message='')
 
-    def get_proxy_or_proxygroup(self) -> dict:
+    def get_proxy_or_proxygroup(self):
         result = {'monitored_by': 0}
         if self.obj.zabbixproxy:
             result['monitored_by'] = 1  # Proxy
@@ -88,15 +93,16 @@ class HostSync(ZabbixSyncBase):
 
         return result
 
-    def get_defined_macros(self) -> list:
+    def get_defined_macros(self):
         result = []
-        for macro in self.context.get('all_objects').get('macros'):
+        for macro in self.context.get('all_objects', {}).get('macros'):
+            rendered_value, _ = macro.render(object=self.obj.assigned_object)
             result.append(
                 {
                     'macro': str(macro),
                     'type': macro.zabbixmacro.type,
                     'description': macro.zabbixmacro.description,
-                    'value': macro.value,
+                    'value': rendered_value,
                 }
             )
 
@@ -119,7 +125,7 @@ class HostSync(ZabbixSyncBase):
 
         return result
 
-    def get_snmp_macros(self) -> list:
+    def get_snmp_macros(self):
         result = []
         hostinterfaces = self.context.get('all_objects', {}).get('hostinterfaces', [])
         snmpconf = self.pluginsettings.snmpconfig
@@ -133,60 +139,64 @@ class HostSync(ZabbixSyncBase):
                 ZabbixHostInterfaceSNMPVersionChoices.SNMPV1,
                 ZabbixHostInterfaceSNMPVersionChoices.SNMPV2,
             ]:
-                result.append(
-                    {
-                        'macro': snmpconf.snmp_community,
-                        'value': hostinterface.snmp_community,
-                        'description': 'SNMPv2 Community',
-                        'type': 1,  # Secret macro
-                    }
-                )
+                if hostinterface.snmp_pushcommunity:
+                    result.append(
+                        {
+                            'macro': snmpconf.snmp_community,
+                            'value': hostinterface.snmp_community,
+                            'description': 'SNMPv2 Community',
+                            'type': 1,  # Secret macro
+                        }
+                    )
 
             if hostinterface.snmp_version == ZabbixHostInterfaceSNMPVersionChoices.SNMPV3:
                 if hostinterface.snmpv3_security_level in [
                     ZabbixInterfaceSNMPV3SecurityLevelChoices.AUTHNOPRIV,
                     ZabbixInterfaceSNMPV3SecurityLevelChoices.AUTHPRIV,
                 ]:
-                    result.append(
-                        {
-                            'macro': snmpconf.snmp_authpass,
-                            'value': hostinterface.snmpv3_authentication_passphrase,
-                            'description': 'SNMPv3 Authentication Passphrase',
-                            'type': 1,  # Secret macro
-                        }
-                    )
+                    if hostinterface.snmp_pushcommunity:
+                        result.append(
+                            {
+                                'macro': snmpconf.snmp_authpass,
+                                'value': hostinterface.snmpv3_authentication_passphrase,
+                                'description': 'SNMPv3 Authentication Passphrase',
+                                'type': 1,  # Secret macro
+                            }
+                        )
                 if hostinterface.snmpv3_security_level == ZabbixInterfaceSNMPV3SecurityLevelChoices.AUTHPRIV:
-                    result.append(
-                        {
-                            'macro': snmpconf.snmp_privpass,
-                            'value': hostinterface.snmpv3_privacy_passphrase,
-                            'description': 'SNMPv3 Privacy Passphrase',
-                            'type': 1,  # Secret macro
-                        }
-                    )
+                    if hostinterface.snmp_pushcommunity:
+                        result.append(
+                            {
+                                'macro': snmpconf.snmp_privpass,
+                                'value': hostinterface.snmpv3_privacy_passphrase,
+                                'description': 'SNMPv3 Privacy Passphrase',
+                                'type': 1,  # Secret macro
+                            }
+                        )
 
         return result
 
-    def get_macros(self) -> dict:
-        snmpconf = self.pluginsettings.snmpconfig
-
+    def get_macros(self):
         all_macros = self.get_defined_macros()
         snmp_macros = self.get_snmp_macros()
+
+        macros_by_name = {}
 
         # It is possible to create a macro with the same name as SNMPCONFIG.SNMP_COMMUNITY
         # This would result in 2 macros with the same name, something Zabbix doesn't accept
         # So, in order to solve this....
 
-        # Loop through all regular macro's
+        # Put SNMP-generated macros in first...
+        for macro in snmp_macros:
+            macros_by_name[macro['macro']] = macro
+
+        # Then overlay regular macros so the user-configured macro's is preferred
         for macro in all_macros:
-            # If the regular macro has the SNMP Community as macro
-            # We'll remove it from the SNMP Macros so we dont get duplicates
-            if macro['macro'] == snmpconf.snmp_community:
-                snmp_macros = [m for m in snmp_macros if m['macro'] != snmpconf.snmp_community]
+            macros_by_name[macro['macro']] = macro
 
-        return {'macros': all_macros + snmp_macros}
+        return {'macros': list(macros_by_name.values())}
 
-    def get_hostinterface_attributes(self) -> dict:
+    def get_hostinterface_attributes(self):
         result = {}
         for hostinterface in self.context.get('all_objects', {}).get('hostinterfaces', []):
             if hostinterface.type == ZabbixHostInterfaceTypeChoices.AGENT:
@@ -207,11 +217,11 @@ class HostSync(ZabbixSyncBase):
                 result['ipmi_username'] = hostinterface.ipmi_username
         return result
 
-    def get_hostinterface_types(self) -> list:
+    def get_hostinterface_types(self):
         hostinterfaces = self.context.get('all_objects', {}).get('hostinterfaces', [])
         return list({interface.type for interface in hostinterfaces})
 
-    def get_templates_clear_attributes(self) -> dict:
+    def get_templates_clear_attributes(self):
         result = []
         if not self.obj.hostid:
             return {}
@@ -247,7 +257,7 @@ class HostSync(ZabbixSyncBase):
                 self.templates['templates'].append(template)
             return {}
 
-    def get_template_attributes(self) -> dict:
+    def get_template_attributes(self):
         result = []
         hostinterface_types = set(self.get_hostinterface_types() or [])
 
@@ -276,23 +286,27 @@ class HostSync(ZabbixSyncBase):
 
         return {'templates': result}
 
-    def get_tag_attributes(self) -> dict:
+    def get_tag_attributes(self):
         status = self.obj.assigned_object.status
         object_type = self.obj.assigned_object._meta.model_name  # "device" or "virtualmachine"
         status_mapping = getattr(self.pluginsettings.statusmapping, object_type, {})
         zabbix_status = status_mapping.get(status)
 
         result = []
-        for assigned_tag in self.context.get('all_objects').get('tags'):
-            value, _status = assigned_tag.render()
+        for assigned_tag in self.context.get('all_objects', {}).get('tags'):
+            value, _ = assigned_tag.render()
             result.append({'tag': assigned_tag.zabbixtag.tag, 'value': value})
 
         if zabbix_status == ZabbixHostStatus.ENABLED_NO_ALERTING:
-            result.append({'tag': f'${{{self.pluginsettings.no_alerting_tag}}}', 'value': str(self.pluginsettings.no_alerting_tag_value)})
+            result.append({'tag': self.pluginsettings.no_alerting_tag, 'value': str(self.pluginsettings.no_alerting_tag_value)})
+
+        if self.pluginsettings.attach_objtag:
+            result.append({'tag': self.pluginsettings.objtag_type, 'value': str(type(self.obj.assigned_object).__name__).lower()})
+            result.append({'tag': self.pluginsettings.objtag_id, 'value': str(self.obj.assigned_object.id)})
 
         return {'tags': result}
 
-    def get_groups(self) -> list:
+    def get_groups(self):
         groups = []
         for group in self.obj.assigned_objects.get('hostgroups', []):
             # 1) If we already know the Zabbix groupid, use it (fast path).
@@ -321,7 +335,7 @@ class HostSync(ZabbixSyncBase):
 
         return groups
 
-    def get_hostinventory(self) -> dict:
+    def get_hostinventory(self):
         hostinventory = self.context.get('all_objects', {}).get('hostinventory', None)
         inventory = {}
         inventory_mode = 0
@@ -339,7 +353,7 @@ class HostSync(ZabbixSyncBase):
 
         return result
 
-    def verify_maintenancewindow(self) -> None:
+    def verify_maintenancewindow(self):
         status = self.obj.assigned_object.status
         object_type = self.obj.assigned_object._meta.model_name  # "device" or "virtualmachine"
         status_mapping = getattr(self.pluginsettings.statusmapping, object_type, {})
@@ -385,7 +399,7 @@ class HostSync(ZabbixSyncBase):
                 )
             )
 
-    def delete(self) -> None:
+    def delete(self):
         if not self.obj.hostid:
             try:
                 self.obj.update_sync_info(success=False, message='Host already deleted or missing host ID.')
@@ -393,12 +407,20 @@ class HostSync(ZabbixSyncBase):
                 pass
             return
 
+        # The assigned object (Device/VM) may already be gone if this job runs
+        # after a cascade delete. Resolve it once and guard all uses below.
+        assigned_object = self.obj.assigned_object
+        if assigned_object is None:
+            # NetBox object is gone — still delete the Zabbix host, then clean up
+            # what we can without touching the now-invalid assignment row.
+            try:
+                self.api_object().delete([self.obj.hostid])
+            except Exception as e:
+                raise RuntimeError(f'Failed to delete orphaned host {self.obj.hostid} from Zabbix: {e}')
+            return
+
         try:
-            # Check for maintenances where this host is attached to
-            # If found:
-            #    Check if this host is the only host for this maintenance; if so - delete the maintenance window
-            #    If not: delete the host from the maintenance window
-            object_ct = ContentType.objects.get_for_model(self.obj.assigned_object)
+            object_ct = ContentType.objects.get_for_model(assigned_object)
             maintenances = self.api.maintenance.get(hostids=[self.obj.hostid], selectHosts='extend')
             for mw in maintenances:
                 # Check per maintenance window if this host is the only host in the window or not. If it is, we can delete it
@@ -408,7 +430,7 @@ class HostSync(ZabbixSyncBase):
                     hosts = [{'hostid': host['hostid']} for host in mw['hosts'] if int(host['hostid']) != self.obj.hostid]
                     # Update the maintenance window in Zabbix without our hostid in it
                     self.api.maintenance.update(maintenanceid=mw['maintenanceid'], hosts=hosts)
-                    for assignment in ZabbixMaintenanceObjectAssignment.objects.filter(maintenanceid=mw['maintenanceid'], assigned_object_type=object_ct, assigned_object_id=self.obj.assigned_object.id):
+                    for assignment in ZabbixMaintenanceObjectAssignment.objects.filter(maintenanceid=mw['maintenanceid'], assigned_object_type=object_ct, assigned_object_id=assigned_object.id):
                         assignment.delete()  # Delete the Assignment from Netbox;
 
                 # If our host is the only one in the Maintenance Object
@@ -429,11 +451,7 @@ class HostSync(ZabbixSyncBase):
 
             # Also clear host IDs from related interfaces
             try:
-                ZabbixHostInterface.objects.filter(
-                    assigned_object_type=self.obj.assigned_object_type,
-                    assigned_object_id=self.obj.assigned_object.id,
-                    zabbixserver=self.obj.zabbixserver,
-                ).update(interfaceid=None)
+                ZabbixHostInterface.objects.filter(assigned_object_type=self.obj.assigned_object_type, assigned_object_id=assigned_object.id, zabbixserver=self.obj.zabbixserver).update(interfaceid=None)
 
                 self.obj.update_sync_info(success=True, message='Host deleted from Zabbix.')
             except Exception:
@@ -443,7 +461,81 @@ class HostSync(ZabbixSyncBase):
             self.obj.update_sync_info(success=False, message=f'Failed to delete host: {e}')
             raise RuntimeError(f'Failed to delete host {self.obj.hostid} from Zabbix: {e}')
 
-    def verify_hostinterfaces(self) -> None:
+    def check_default_hostinterface(self):
+        if not self.obj.hostid:
+            return
+
+        hostid = str(int(self.obj.hostid))
+        netbox_hostinterfaces = self.context.get('all_objects', {}).get('hostinterfaces', [])
+        zabbix_hostinterfaces = self.api.hostinterface.get(hostids=hostid)
+
+        netbox_default_obj_by_type = {}
+        netbox_default_id_by_type = {}
+        zabbix_default_id_by_type = {}
+
+        # Loop through all Netbox Host Interfaces and get the default interface id per type
+        for netbox_hostinterface in netbox_hostinterfaces:
+            if int(getattr(netbox_hostinterface, 'interface_type', 0)) == 1:
+                netbox_default_obj_by_type[int(netbox_hostinterface.type)] = netbox_hostinterface
+                interface_id = None
+                if getattr(netbox_hostinterface, 'interfaceid', None):
+                    interface_id = str(int(netbox_hostinterface.interfaceid))
+
+                netbox_default_id_by_type[int(netbox_hostinterface.type)] = interface_id
+
+        # Loop through all Zabbix Host Interfaces and get the default interface id per type
+        for zabbix_hostinterface in zabbix_hostinterfaces:
+            if int(zabbix_hostinterface.get('main', 0)) == 1:
+                zabbix_default_id_by_type[int(zabbix_hostinterface.get('type'))] = str(int(zabbix_hostinterface.get('interfaceid')))
+
+        all_types = set(netbox_default_id_by_type) | set(zabbix_default_id_by_type)
+
+        for hostinterface_type in sorted(all_types):
+            nb_default_hostinterface_obj = netbox_default_obj_by_type.get(hostinterface_type)
+            nb_default_hostinterface_id = netbox_default_id_by_type.get(hostinterface_type)
+            zbx_default_hostinterfaceid = zabbix_default_id_by_type.get(hostinterface_type)
+
+            if not zbx_default_hostinterfaceid:
+                # No zabbix interfaces?
+                # Nothing to do here in that case
+                continue
+
+            if nb_default_hostinterface_id != zbx_default_hostinterfaceid:
+                # If NB default interface doesn't exist yet in Zabbix, create it as non-default first
+                if not nb_default_hostinterface_id:
+                    syncer = HostInterfaceSync(self.api, nb_default_hostinterface_obj, hostid=hostid)
+                    params = syncer.get_create_params()
+                    if not params:
+                        continue
+
+                    params['main'] = 0  # create as NON-default
+                    created = self.api.hostinterface.create(**params)
+                    hostinterface_id = created.get('interfaceids', [None])[0]
+                    if not hostinterface_id:
+                        raise RuntimeError(f'Failed to create interface for type={hostinterface_type}: {created}')
+
+                    nb_default_hostinterface_obj.interfaceid = int(hostinterface_id)
+                    nb_default_hostinterface_obj.save()
+
+                    # update local variable so the compare is correct for the flip step
+                    nb_default_hostinterface_id = str(int(hostinterface_id))
+
+                # Some very 'complicated' logic to flip the main
+                # As Zabbix can have only 1 default/main interface at the time, we must update all interfaces at once
+                # As such, we loop through all hostinterfaces, and use the HostInterfaceSync module to get the create params
+                # That way, we can update all interfaces at once
+                desired_hostinterfaces = []
+                for netbox_hostinterface in netbox_hostinterfaces:
+                    syncer = HostInterfaceSync(self.api, netbox_hostinterface, hostid=hostid)
+                    params = syncer.get_update_params()
+                    if not params or not params.get('interfaceid'):
+                        continue
+                    desired_hostinterfaces.append(params)
+
+                self.api.host.update(hostid=hostid, interfaces=desired_hostinterfaces)
+        return
+
+    def verify_hostinterfaces(self):
         # If there is no hostid, no need to continue - so fail early
         if not self.obj.hostid:
             return {}
@@ -460,7 +552,7 @@ class HostSync(ZabbixSyncBase):
         for id_to_delete in to_be_deleted:
             self.api.hostinterface.delete(id_to_delete)
 
-    def sanitize_string(self, input_str, replacement='_') -> str:
+    def sanitize_string(self, input_str, replacement='_'):
         """
         Replaces all characters in input_str that do NOT match [0-9a-zA-Z_. \\-] with the replacement character.
 

@@ -57,20 +57,59 @@ class PluginSettingsModel(BaseModel):
     backgroundsync: BackgroundSync = Field(default_factory=BackgroundSync)
     inheritance_chain: List[Tuple[str, ...]] = Field(
         default_factory=lambda: [
+            ('device',),
             ('role',),
-            ('role', 'parent'),
+            (
+                'device',
+                'role',
+            ),
+            (
+                'role',
+                'parent',
+            ),
+            (
+                'device',
+                'role',
+                'parent',
+            ),
+            (
+                'device',
+                'device_type',
+            ),
             ('device_type',),
+            (
+                'device',
+                'platform',
+            ),
             ('platform',),
-            ('device_type', 'manufacturer'),
+            (
+                'device',
+                'device_type',
+                'manufacturer',
+            ),
+            (
+                'device_type',
+                'manufacturer',
+            ),
+            (
+                'device',
+                'manufacturer',
+            ),
             ('manufacturer',),
             ('cluster',),
-            ('cluster', 'type'),
+            (
+                'cluster',
+                'type',
+            ),
             ('type',),
         ]
     )
     no_alerting_tag: str = Field(default='NO_ALERTING')
     no_alerting_tag_value: str = Field(default='1')
     maintenance_window_duration: int = Field(default=3600)
+    attach_objtag: bool = Field(default=True)
+    objtag_type: str = Field(default='nb_type')
+    objtag_id: str = Field(default='nb_id')
 
 
 # Helper function

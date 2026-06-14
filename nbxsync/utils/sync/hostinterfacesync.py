@@ -14,7 +14,7 @@ class HostInterfaceSync(ZabbixSyncBase):
     def get_name_value(self):
         return self.obj.assigned_object.name
 
-    def get_create_params(self) -> dict:
+    def get_create_params(self):
         hostid = self.context.get('hostid', None)
         zbxserverassignment = None
 
@@ -32,11 +32,12 @@ class HostInterfaceSync(ZabbixSyncBase):
         if self.obj.ip_id:
             ipaddr = IPAddress.objects.get(id=self.obj.ip_id).address.ip
 
+        dns_name, _ = self.obj.render_dns()
         result = {
             'hostid': hostid,
             'type': self.obj.type,
             'ip': str(ipaddr),
-            'dns': self.obj.dns,
+            'dns': dns_name,
             'port': str(self.obj.port),
             'useip': self.obj.useip,
             'main': self.obj.interface_type,
@@ -52,6 +53,9 @@ class HostInterfaceSync(ZabbixSyncBase):
                 snmp_community_macro = getattr(self.pluginsettings.snmpconfig, 'snmp_community', '{$SNMP_COMMUNITY}')
                 snmp_dict['community'] = snmp_community_macro
 
+            if self.obj.snmp_version in [2, 3]:
+                snmp_dict['max_repetitions'] = self.obj.snmp_max_repetitions
+
             if self.obj.snmp_version == 3:
                 snmp_authpass_macro = getattr(self.pluginsettings.snmpconfig, 'snmp_authpass', '{$SNMPV3_AUTHPASS}')
                 snmp_privpass_macro = getattr(self.pluginsettings.snmpconfig, 'snmp_privpass', '{$SNMPV3_PRIVPASS}')
@@ -59,24 +63,29 @@ class HostInterfaceSync(ZabbixSyncBase):
                 snmp_dict['contextname'] = self.obj.snmpv3_context_name
                 snmp_dict['securityname'] = self.obj.snmpv3_security_name
                 snmp_dict['securitylevel'] = self.obj.snmpv3_security_level
-                snmp_dict['authpassphrase'] = snmp_authpass_macro
-                snmp_dict['privpassphrase'] = snmp_privpass_macro
                 snmp_dict['authprotocol'] = self.obj.snmpv3_authentication_protocol
                 snmp_dict['privprotocol'] = self.obj.snmpv3_privacy_protocol
+
+                if self.obj.snmp_pushcommunity:
+                    snmp_dict['authpassphrase'] = snmp_authpass_macro
+                    snmp_dict['privpassphrase'] = snmp_privpass_macro
 
             result['details'] = snmp_dict
 
         return result
 
-    def get_update_params(self, **kwargs) -> dict:
+    def get_update_params(self, **kwargs):
         params = self.get_create_params()
         params['interfaceid'] = self.obj.interfaceid
+
+        # Zabbix forbids changing hostid on update
+        params.pop('hostid', None)
         return params
 
-    def result_key(self) -> str:
+    def result_key(self):
         return 'interfaceids'
 
-    def sync_from_zabbix(self, data: dict) -> None:
+    def sync_from_zabbix(self, data):
         try:
             self.obj.interfaceid = int(data['interfaceid'])
             self.obj.type = int(data.get('type', self.obj.type))
@@ -101,9 +110,12 @@ class HostInterfaceSync(ZabbixSyncBase):
                 if self.obj.snmp_version in [1, 2]:
                     self.obj.snmp_community = snmp_data.get('community', '')
 
-                elif self.obj.snmp_version == 3:
-                    self.obj.snmpv3_context_name = snmp_data.get('contextname', '')
-                    self.obj.snmpv3_security_name = snmp_data.get('securityname', '')
+                if self.obj.snmp_version in [2, 3]:
+                    self.obj.snmp_max_repetitions = int(data.get('max_repetitions', 10))
+
+                if self.obj.snmp_version == 3:
+                    self.obj.snmpv3_context_name = snmp_data.get('context_name', '')
+                    self.obj.snmpv3_security_name = snmp_data.get('security_name', '')
                     self.obj.snmpv3_security_level = snmp_data.get('securitylevel')
                     self.obj.snmpv3_authentication_protocol = snmp_data.get('authprotocol')
                     self.obj.snmpv3_privacy_protocol = snmp_data.get('privprotocol')
@@ -117,3 +129,25 @@ class HostInterfaceSync(ZabbixSyncBase):
 
         except Exception as err:
             self.obj.update_sync_info(success=False, message=str(err))
+
+    def find_by_id(self):
+        if not self.obj.interfaceid:
+            return []
+
+        found = self.api_object().get(interfaceids=self.obj.interfaceid, output=['interfaceid', 'hostid'])
+
+        if not found:
+            # interfaceid no longer exists in Zabbix, clear it so the next sync cycle falls through to find_by_name / try_create
+            self.obj.interfaceid = None
+            self.obj.save(update_fields=['interfaceid'])
+            return []
+
+        expected_hostid = str(self.context.get('hostid') or '')
+        if expected_hostid and str(found[0]['hostid']) != expected_hostid:
+            # interfaceid exists but belongs to a different host: this is a stale reference.
+            # Clear it and let the sync re-establish the correct interface
+            self.obj.interfaceid = None
+            self.obj.save(update_fields=['interfaceid'])
+            return []
+
+        return found

@@ -16,3 +16,6 @@ from .zabbixmaintenance import *
 from .zabbixmaintenanceperiod import *
 from .zabbixmaintenanceobjectassignment import *
 from .zabbixmaintenancetagassignment import *
+from .zabbixconfigurationgroup import *
+from .zabbixconfigurationgroupassignment import *
+from .zabbixsync import *
